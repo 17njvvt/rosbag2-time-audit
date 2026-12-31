@@ -3,6 +3,9 @@ __pycache__/
 .venv/
 .env*
 *.db3*
+*.mcap*
+*.html
+metadata.yaml
 *.sqlite*
 *.mat
 *.json
