@@ -1,49 +1,58 @@
 # rosbag2-time-audit
 
-Read a finalized rosbag2 SQLite recording on a laptop without a ROS installation. Check recorder time separately from message header time. The report uses channel numbers by default.
+**v0.1.0 · Python 3.10+ · MIT** | [Tests](https://github.com/17njvvt/rosbag2-time-audit/actions/workflows/test.yml) | [中文说明](#中文说明)
 
-**Python 3.10+ · Standard library only · MIT**  
-Download the repository and open a terminal in its root. Use `python bag_audit.py --help` to see all options. On Windows, `py -3` can replace `python`.
+Inspect timestamp quality in finalized ROS 2 recordings without installing ROS. Generate a local HTML timeline or JSON report. Compare recorder timestamps separately from supported CDR header stamps.
 
-## Quick start
+## Try it offline
 
 ```console
 python example.py demo.db3
-python bag_audit.py demo.db3
-python bag_audit.py demo.db3 --factor 2 --out audit.json
+python bag_audit.py demo.db3 --html demo.html --out demo.json
 ```
 
-The six synthetic rows contain **one repeated timestamp, one backwards step and one long gap**. The example builds a minimal SQLite test fixture with CDR prefixes. It is not a playable sensor recording.
+Open `demo.html` in a browser. Six synthetic messages yield **one repeat, one backward step and one long gap**. These prefixes are test data, not a playable recording. Choose fresh filenames for another run. Existing outputs are never replaced.
 
-## Reading a report
+## MCAP and split recordings
+
+Explicit SQLite files work with the standard library. For MCAP or directory input install the optional dependencies in a virtual environment.
+
+```console
+python -m pip install -r requirements.txt
+python bag_audit.py run.mcap --html timeline.html
+python bag_audit.py my_bag_directory --out audit.json
+python bag_audit.py run_0.db3 run_2.db3 --factor 2
+```
+
+- A directory requires rosbag2 `metadata.yaml`. Only sibling files from `relative_file_paths` are read, in listed order. Missing listed files stop the audit. Other recordings in that folder are ignored with a warning.
+- Explicit files retain command-line order. Use one run and one format at a time. Numeric suffix gaps, prefix changes, overlapping time ranges, non-increasing numbers and empty parts generate warnings. Naming heuristics cannot detect every missing file. The first suffix need not be zero. Segment gaps compare the current minimum timestamp with the last nonempty segment's maximum.
+- SQLite messages use insertion ID order. MCAP uses the [MCAP Python reader](https://mcap.dev/docs/python/mcap-apidoc/mcap.reader) with log-time sorting disabled, in-file uncompressed, Zstandard or LZ4 chunks and available CRC checks. Recorder time is log_time. Externally compressed files are unsupported. Only channels with messages are returned for MCAP.
+- Close the recorder and checkpoint SQLite first. Use trusted, stable files. Timestamps and sorted intervals require memory proportional to the number of messages. SQLite reads only 12 payload bytes per row. MCAP decompression also needs memory for chunks and messages.
+
+## Reading format v2
 
 | Field | Meaning |
 | --- | --- |
-| record | SQLite timestamps in message insertion order |
-| header | Leading stamp of a supported CDR message, or null if unsupported |
-| invalid_headers | Prefixes that could not be decoded on an eligible channel |
-| backwards / repeated | Negative / zero adjacent intervals |
-| positive_p95_ms | Nearest-rank 95th percentile of strictly positive intervals |
-| long_gaps | Intervals strictly above the factor times the positive median, default factor 1.5 |
-| rate_hz | Intervals per second over a positive span, null if time went backwards or span is zero |
+| record / header | Per-channel recorder and optional decoded timestamp statistics |
+| repeated / backwards | Zero / negative adjacent intervals in input order |
+| positive_median_ms / positive_p95_ms | Median / nearest-rank 95th percentile of positive intervals |
+| long_gaps | Intervals strictly above the positive median times the factor (default 1.5) |
+| rate_hz | Intervals per second over a positive span, null on regression or insufficient span |
+| invalid_headers | Undecodable CDR prefixes on supported message types |
+| segments / warnings | Split boundaries and input quality flags |
+| timelines | Tracks in channel order, each using 96 equal-width bins on the clock's shared relative axis |
+| common_span_ms | Intersection length of populated channel ranges, ignoring holes, null for fewer than two tracks |
 
-For a split bag, pass files explicitly in recording order, e.g. `python bag_audit.py run_0.db3 run_1.db3`. Confirm the order in metadata.yaml. Do not combine unrelated runs. A missing split can create an apparent gap. Header statistics skip undecodable prefixes, so adjacent valid stamps can span a missing message.
+A teal bin means at least one timestamp. Compare only streams on the same clock. Each panel has its own origin. Channel identity is topic, schema name and encoding. This utility does not estimate synchronization, latency or packet loss. A long gap flags a place to investigate. The header parser only reads the leading stamp for the allowlist in `STAMPED`. Invalid headers are skipped, which can enlarge intervals. No full message validation.
 
-## Boundaries
+JSON defaults to stdout unless a file output is selected. Use `--names` to include topic labels. Paths are omitted and channel numbers replace names by default. Timing patterns can still identify runs. Review before sharing. Exit 0 means a report was generated, even with warnings. Exit 2 signals input or processing failure. Local errors may include paths.
 
-- Use closed, checkpointed files only. Immutable SQLite reads ignore active writes and pending WAL changes. MCAP and compressed storage are unsupported.
-- Reads at most 12 payload bytes per message and retains timestamp arrays in memory. Sorting for exact percentiles takes additional memory. Only Header-first types in `STAMPED` are decoded. No full-message validation.
-- `--names` opts into original topic names and types. Reports omit source paths. Error text on the local console can contain paths. Review reports before sharing.
-- A gap is a screening flag. It does not establish packet loss, latency or physical clock synchronization. Exit 0 means the report was generated, including reports with anomalies. Exit 2 indicates a usage or processing error.
+## 中文说明
 
-[ROS 2 storage and recording reference](https://github.com/ros2/rosbag2)
+无须安装 ROS。先运行上方两条示例命令，在浏览器打开 demo.html。直接指定 DB3 文件时只需 Python 标准库。处理 MCAP 或含 metadata.yaml 的目录时，请先安装 requirements.txt 中的依赖。按录制顺序传入同一次采集的分片，工具不会按时间重排。目录清单缺片时停止，手工指定文件编号跳跃时给出警告。
 
-## 中文使用说明
-
-按上方三条命令生成合成样例、查看检查结果并另存报告。只处理已结束写入且完成检查点的 SQLite DB3 文件。多分片按采集顺序逐个传入。默认隐藏源路径、话题名和消息类型，使用 `--names` 才显示话题及类型。记录时间与消息头时间分别统计。长间隔只提示复查，不能据此判定实际丢包。
+报告分别绘制记录时间和消息头时间。相同面板内的通道共享时间轴，绿色表示该时间段有样本。不同面板的零点独立。共同时间范围忽略中间空洞，不代表同步精度。长间隔不能直接证明丢包。默认不显示话题名和源路径。输出使用新文件名。
 
 ## Development
 
-Run `python -B -m unittest discover -v` from the repository root. See [contribution notes](CONTRIBUTING.md) and [license](LICENSE).
-
-本项目使用 Python 3.10 或更高版本，无需安装第三方依赖。在项目根目录运行以上命令。请只在反馈中提供可公开的最小合成示例。
+Install requirements for the full suite. Run `python -B -m unittest discover -v`. The tests generate temporary data including a 64 MiB payload case and a 100,003-message case. See [contribution notes](CONTRIBUTING.md) and [license](LICENSE).
