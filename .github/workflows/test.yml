@@ -12,10 +12,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install -r requirements.txt
@@ -23,3 +23,18 @@ jobs:
       - run: python -B -m unittest discover -v
       - run: python example.py demo.db3
       - run: python bag_audit.py demo.db3 --html report.html --out report.json
+      - name: Verify report contents and redaction
+        shell: python
+        run: |
+          import json
+          from pathlib import Path
+          raw = Path("report.json").read_text(encoding="utf-8")
+          html = Path("report.html").read_text(encoding="utf-8")
+          data = json.loads(raw)
+          assert data["format_version"] == 2
+          for clock in ("record", "header"):
+              stats = data["channels"][0][clock]
+              assert [stats[k] for k in ("samples", "repeated", "backwards", "long_gaps")] == [6, 1, 1, 1]
+              assert sum(data["timelines"][clock]["tracks"][0]["counts"]) == 6
+          assert "<svg" in html and "Content-Security-Policy" in html
+          assert "/demo/imu" not in raw + html
