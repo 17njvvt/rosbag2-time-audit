@@ -204,12 +204,13 @@ def audit(parts, names=False, factor=1.5):
         streams = [row[clock] for row in groups.values() if row[clock]]
         if not streams:
             continue
-        start, end = min(map(min, streams)), max(map(max, streams))
+        starts, ends = list(map(min, streams)), list(map(max, streams))
+        start, end = min(starts), max(ends)
         tracks = [coverage(row[clock], start, end) for row in groups.values()]
-        active = [t for t in tracks if t]
-        overlap = min(t["end_ms"] for t in active) - max(t["start_ms"] for t in active)
+        # Subtract in integer nanoseconds before converting to milliseconds.
+        overlap_ns = max(0, min(ends) - max(starts))
         timelines[clock] = {"span_ms": (end - start) / 1e6, "tracks": tracks,
-                            "common_span_ms": max(0, overlap) if len(active) > 1 else None}
+                            "common_span_ms": overlap_ns / 1e6 if len(streams) > 1 else None}
     if not any(x["messages"] for x in segments):
         raise ValueError("no messages to audit")
     return {"format_version": 2, "parts": len(paths), "gap_factor": factor,
@@ -241,7 +242,9 @@ div{overflow:auto}strong{color:#ad421d}small{color:#486479}svg{background:#e3eae
     for clock, panel in data["timelines"].items():
         span = panel["span_ms"]
         overlap = panel["common_span_ms"]
-        text = f"{overlap:.3f} ms" if overlap is not None else "n/a"
+        text = "n/a"
+        if overlap is not None:
+            text = f"{overlap:.6f} ms" if 0 < overlap < 0.001 else f"{overlap:.3f} ms"
         out.append(f"<h2>{clock.title()} time</h2><p>0 to {span:.3f} ms · "
                    f"Common range across populated channels {text}</p>"
                    "<div><table><tr><th>Channel<th>Activity · 96 bins<th>N<th>Repeat"

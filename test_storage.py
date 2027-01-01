@@ -58,6 +58,18 @@ class StorageTests(unittest.TestCase):
         meta.write_text("rosbag2_bagfile_information:\n  relative_file_paths: [demo_2.db3, demo_0.db3]")
         self.assertEqual(audit([self.root])["channels"][0]["record"]["backwards"], 1)
 
+    def test_nanosecond_overlap_across_long_span(self):
+        # A zero stamp and epoch-scale times must not hide a 1 ns overlap.
+        self.query("""UPDATE messages SET timestamp=0 WHERE id=1;
+                   UPDATE messages SET timestamp=1700000000000000001 WHERE id>1;
+                   INSERT INTO topics VALUES(2,'/other','sensor_msgs/msg/Imu','cdr');
+                   INSERT INTO messages VALUES(4,2,1700000000000000000,x'ff');
+                   INSERT INTO messages VALUES(5,2,1700000000000000002,x'ff');""")
+        report = audit([self.a])
+        self.assertEqual(report["timelines"]["record"]["common_span_ms"], 0.000001)
+        self.assertIsNone(report["timelines"]["header"]["common_span_ms"])
+        self.assertIn("0.000001 ms", html_report(report))
+
     def test_two_clocks_two_channels(self):
         self.query("""INSERT INTO topics VALUES(2,'/second','sensor_msgs/msg/Imu','cdr');
                    INSERT INTO messages SELECT id+3,2,timestamp+5000000,data FROM messages WHERE topic_id=1;""")
